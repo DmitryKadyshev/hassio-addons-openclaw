@@ -29,7 +29,7 @@ The add-on container runs three services:
 | Service | Port | Purpose |
 |---|---|---|
 | **OpenClaw Gateway** | 18789 (configurable) | The AI agent server — handles skills, chat, automations |
-| **nginx** (Ingress proxy) | 48099 (fixed) | Serves the landing page inside Home Assistant |
+| **nginx** (Ingress proxy) | 48099 (fixed, Ingress-only) | Serves the landing page inside Home Assistant; direct LAN access is denied |
 | **ttyd** (Web terminal) | 7681 (configurable) | Provides a browser-based terminal for setup and management |
 
 When you open the add-on page in Home Assistant, nginx serves a landing page with:
@@ -315,6 +315,12 @@ When `gateway_auth_mode: trusted-proxy` is used, the add-on sets `gateway.auth.t
 |---|---|---|---|
 | `enable_terminal` | bool | `true` | Show the web terminal on the add-on page |
 | `terminal_port` | int | `7681` | Port for the terminal (ttyd). Change if 7681 conflicts. Range: 1024-65535 |
+
+The terminal remains available inside the authenticated Home Assistant Ingress
+page. Port `48099` is intentionally not a direct LAN endpoint: opening
+`http://<ha-host>:48099/` outside Home Assistant returns `403`. This prevents
+bypassing Home Assistant authentication for the landing page and writable ttyd
+shell. The internal ttyd listener remains bound to loopback only.
 
 ### Security & Tokens
 
@@ -993,6 +999,12 @@ Go to **Settings → Add-ons → OpenClaw Assistant → Log** tab. Logs show sta
 
 **Fix**: Either restart the add-on (stale process cleanup), or change `terminal_port` to a different value (e.g., `7682`).
 
+### Direct access to port 48099 returns `403`
+
+This is expected. Port `48099` is the internal backend for authenticated Home
+Assistant Ingress and rejects direct LAN clients. Open the add-on page from the
+Home Assistant UI instead; the landing page and terminal continue to work there.
+
 ### ERR_CONNECTION_REFUSED
 
 **Symptom**: Browser shows connection refused when opening the Gateway Web UI.
@@ -1195,7 +1207,12 @@ oc-config diff 1
 
 **Cause**: OpenClaw `2026.8.2+` rejects requests that carry forwarded identity headers (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`) from a source that is not listed in `gateway.trustedProxies`. It fails closed rather than trusting a client-supplied IP.
 
-**In `lan_https` mode** this is fixed automatically from v0.5.90: the add-on's own HTTPS proxy runs on loopback and sets those headers, so `127.0.0.1` and `::1` are added to `gateway.trustedProxies` for you. Update the add-on and restart.
+**In `lan_https` mode** the add-on handles this automatically. Its HTTPS proxy
+runs on loopback, so only the actual nginx hop (`127.0.0.1` / `::1`) needs to
+be trusted. For LAN clients nginx overwrites the forwarded identity with the
+address of its direct peer. For same-host clients (for example a Home Assistant
+integration calling the add-on through the host address), it omits forwarded
+identity headers so token authentication is not misclassified as proxy auth.
 
 **In `lan_reverse_proxy` mode** (or `custom` with your own proxy), set `gateway_trusted_proxies` to the address your proxy connects *from* — not the address clients use:
 
@@ -1203,9 +1220,18 @@ oc-config diff 1
 gateway_trusted_proxies: "172.30.0.0/16"
 ```
 
-Your proxy must also send a trustworthy `X-Forwarded-For`. In Nginx Proxy Manager this is the default; in a hand-written nginx config use `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`.
+Your proxy must also send a trustworthy `X-Forwarded-For`. In Nginx Proxy
+Manager this is the default. In a hand-written single-hop nginx configuration,
+overwrite any client-supplied chain with the address of nginx's direct peer:
 
-> **Note**: the resolved client IP must not itself be loopback. Browsing from the Home Assistant host over `127.0.0.1` through the proxy therefore still fails attribution — use the machine's LAN address instead.
+```nginx
+proxy_set_header X-Real-IP $remote_addr;
+proxy_set_header X-Forwarded-For $remote_addr;
+proxy_set_header X-Forwarded-Proto $scheme;
+```
+
+Do not append an untrusted incoming chain with `$proxy_add_x_forwarded_for`
+unless every preceding proxy is known and validates or rebuilds that chain.
 
 ### Gateway restart loop after an OpenClaw upgrade (`requires migration`)
 
@@ -1234,6 +1260,24 @@ ls /config/.openclaw/logs/stability/   # per-failure diagnostic bundles
 ```
 
 > The add-on backs off between restart attempts (2s doubling to a 60s cap) so a gateway that cannot start does not spin the CPU or fill the disk with stability bundles. The terminal, landing page and Ingress remain usable throughout.
+
+### Safe rollback after an OpenClaw database upgrade
+
+Before the add-on starts a new OpenClaw version, it saves one compressed state
+archive under `/config/.openclaw/upgrade-backups/`. This includes `openclaw.json`,
+agent/session databases (including SQLite WAL files), pairing records and channel
+delivery state. It excludes regenerable or bulky content such as built-in skills,
+media, npm projects and logs. The add-on keeps the three newest upgrade archives.
+
+If the archive cannot be created, the new gateway does **not** start. This avoids
+an irreversible schema migration when disk space or permissions are unhealthy.
+
+OpenClaw database schema upgrades are not downgrade-compatible. To roll back to
+an older add-on release, first stop the add-on and move the current
+`/config/.openclaw` directory aside. Create a new `/config/.openclaw` directory,
+extract the desired archive into it, then start the older release. Do not extract
+over the upgraded directory: its newer database files would remain in place.
+Work created after that archive will not be present after the rollback.
 
 ### `JavaScript heap out of memory` / gateway restart loop on a Raspberry Pi
 

@@ -2,6 +2,17 @@
 
 All notable changes to the OpenClaw Assistant Home Assistant Add-on will be documented in this file.
 
+## [0.6.0] - 2026-12-05
+
+### Changed
+- Update bundled OpenClaw from 2026.10.7 to stable 2026.12.3.
+- Require patched Node.js 24.22.1 or newer in the Node 24 line.
+
+### Fixed
+- Back up migration-sensitive agent/session databases and configuration before starting a new runtime; stop startup if the backup fails.
+- Restrict the landing page and writable terminal to Home Assistant Ingress.
+- Correct forwarded client identity for local HTTPS integrations.
+
 ## [0.5.94] - 2026-10-27
 
 ### Changed
