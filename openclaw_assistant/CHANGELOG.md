@@ -2,6 +2,11 @@
 
 All notable changes to the OpenClaw Assistant Home Assistant Add-on will be documented in this file.
 
+## [0.6.1] - 2026-12-07
+
+### Changed
+- Update bundled OpenClaw from 2026.12.3 to stable 2026.12.4.
+
 ## [0.6.0] - 2026-12-05
 
 ### Changed
